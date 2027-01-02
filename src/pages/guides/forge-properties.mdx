@@ -7,7 +7,7 @@ description: Run independent coding agents to find reproducible bugs and add pas
 `forge properties` runs coding agents independently against your contracts. Each agent writes failing Solidity tests that prove suspected bugs, in its own copy of the project. Forge reruns those tests on several seeds, groups the reproducible failures by root cause, and reports the bugs that enough agents found. An optional verifier agent then tries to disprove each reported bug.
 
 :::info
-`forge properties` is experimental and requires a build that includes [foundry-rs/foundry#17259](https://github.com/foundry-rs/foundry/pull/17259). Its agent interface and reporting rules can change.
+`forge properties` is experimental and available since v1.9.0 ([foundry#17259](https://github.com/foundry-rs/foundry/pull/17259)). Its agent interface and reporting rules can change. This guide describes v1.11.0: v1.9.0 has a different cache layout and no focus options, and `--no-keep` is new in v1.11.0.
 :::
 
 ### Prerequisites
@@ -24,7 +24,7 @@ description: Run independent coding agents to find reproducible bugs and add pas
 4. When a session exits or reaches `--timeout`, Forge ends its process group and collects its Solidity files. It runs them in a fresh project copy on every supplied seed. Edits to production code in the agent's copy are not carried into this run.
 5. A test that fails on every seed is a possible bug. Forge groups the possible bugs by root cause. It lists the groups that at least two agents found first (`--quorum`), then the groups below the quorum.
 6. If you pass `--verifier-command`, a verifier agent tries to disprove each group that reached the quorum.
-7. Forge adds the files whose tests all pass to your project, under `test/generated/agent-<id>/`, and writes `cache/properties/report.json`.
+7. Forge adds the files whose tests all pass to your project, under `test/generated/run-<n>-agent-<id>/`, and writes `cache/properties/report.json`.
 
 ### Steps
 
@@ -122,6 +122,10 @@ To add the verifier, pass `--verifier-command ./verifier.sh`. Repeat `--verifier
 
 Repeat `--target` for additional project-relative source paths. Omitting it targets all source files in the project's source directory. Repeat `--context` for more reference files. Repeat `--agent-arg` to pass arguments to your wrapper; for an argument that begins with a hyphen, use `--agent-arg=--option`.
 
+With two or more agents, each agent gets a built-in focus, an area to search first: time and sequence effects, external dependencies, stored state against live balances, or limit and view functions across lifecycle states. Pass `--focus` to set your own, at most once per agent; with fewer focuses than agents, Forge repeats them in order. Pass `--no-focus` to give every agent the same task without a focus.
+
+Pass `--no-keep` to leave your project without the passing tests. The cache directory of the run still has a copy of them.
+
 `--timeout` limits each agent and verifier session in seconds. It does not limit the subsequent Forge build and test runs. Without it, Forge waits for each session to finish.
 
 #### Review the results
@@ -130,14 +134,15 @@ Forge prints the possible bugs first, then the groups below the quorum, then the
 
 | Path | Contents |
 | --- | --- |
-| `cache/properties/report.json` | Possible bugs with verdicts, reports below quorum, blocked tests, rejected files, timeouts, usage, and kept or duplicate paths. |
-| `cache/properties/agent-N/prompt.md` | The task given to one agent. |
-| `cache/properties/agent-N/agent.log` | That agent's stdout and stderr. |
-| `cache/properties/agent-N/tests/` | Copies of the Solidity files collected from that agent, including failing tests. |
-| `cache/properties/verify-N/` | The verifier's `prompt.md`, `group.json`, `verdict.json`, and `verifier.log` for group N. |
-| `test/generated/agent-N/` | Passing files added to your project. |
+| `cache/properties/report.json` | Report of the latest run: possible bugs with verdicts, reports below quorum, blocked tests, rejected files, timeouts, usage, and kept or duplicate paths. |
+| `cache/properties/run-<n>/report.json` | The same report, kept for each run. |
+| `cache/properties/run-<n>/agent-<id>/prompt.md` | The task given to one agent. |
+| `cache/properties/run-<n>/agent-<id>/agent.log` | That agent's stdout and stderr. |
+| `cache/properties/run-<n>/agent-<id>/tests/` | Copies of the Solidity files collected from that agent, including failing tests. |
+| `cache/properties/run-<n>/verify-<id>/` | The verifier's `prompt.md`, `group.json`, `verdict.json`, and `verifier.log` for one group. |
+| `test/generated/run-<n>-agent-<id>/` | Passing files added to your project. |
 
-Each new run replaces the per-agent and per-verifier cache directories and the report. Save evidence you want to retain before running again. Existing generated tests remain in your project but are left out of the temporary workspaces.
+Each run gets the next free number, starting with `run-1`, and keeps its own directories and report. Only `cache/properties/report.json` is replaced. `forge clean` does not remove old runs. Existing generated tests remain in your project but are left out of the temporary workspaces.
 
 ::::
 
@@ -162,6 +167,7 @@ Your executable can use these environment variables:
 | `FORGE_PROPERTIES_CONTEXT` | Absolute reference-file paths, one per line. |
 | `FORGE_PROPERTIES_OUT` | Absolute, initially empty directory for this agent's Solidity tests. |
 | `FORGE_PROPERTIES_SEED` | This agent's derived seed in hexadecimal. |
+| `FORGE_PROPERTIES_FOCUS` | This agent's focus, or empty without one. The task file also states it. |
 | `FORGE_PROPERTIES_USAGE` | Optional output path for usage JSON with `input_tokens`, `output_tokens`, and `cost_usd`. |
 
 Forge captures the agent's output in its log and supplies no stdin. A nonzero exit status makes the command report an error, but Forge still validates tests already written by that agent. A timeout also ends the session and validates its collected tests.
@@ -182,9 +188,9 @@ A possible bug must fail on every supplied seed. Forge groups failures using the
 
 The default quorum is two agents, or one with `--agents 1`. Use `--quorum K` to change it; `K` must be between one and the agent count. Forge lists the groups that reach the quorum first, then the groups below it. Both appear in the output and in `report.json`.
 
-Forge keeps files whose tests pass on every seed, together with their required generated imports, in `test/generated/agent-<id>/`. A failing, skipped, or inconsistently passing test prevents its file from being kept. A file that already exists in your project is not overwritten.
+Forge keeps files whose tests pass on every seed, together with their required generated imports, in `test/generated/run-<n>-agent-<id>/`. A failing, skipped, or inconsistently passing test prevents its file from being kept. A file that already exists in your project is not overwritten.
 
-Files that fail compilation or set a seed, `ffi`, or `fs_permissions` through inline configuration are rejected. Failures caused by blocked FFI, network, or environment cheatcodes are recorded separately from possible bugs.
+Files that fail compilation are rejected. Tests whose inline configuration changes a restricted setting, such as the seed, `ffi`, `fs_permissions`, or the EVM version, or raises the number of runs, and failures caused by blocked FFI, network, or environment cheatcodes, are recorded as blocked, separately from possible bugs.
 
 ### Execution boundaries and cost
 
