@@ -21,6 +21,8 @@ contract VaultInvariantTest is Test {
     function setUp() public {
         vault = new Vault();
         targetContract(address(vault)); // [!code hl]
+        // Forge can also pick the vault as the sender, and a deposit from itself adds no ether.
+        excludeSender(address(vault)); // [!code hl]
     }
 
     function invariant_SolvencyCheck() public view { // [!code hl]

@@ -94,6 +94,7 @@ Mutation testing supports these operator groups:
 - `binary-op`
 - `delete-expression`
 - `elim-delegate`
+- `function-body`
 - `require`
 - `unary-op`
 
@@ -104,11 +105,12 @@ All operator groups are enabled by default. Exclude specific operators in `found
 exclude_operators = ["assembly", "elim-delegate"]
 ```
 
-Use `include_operators` to re-enable operators that are excluded by default:
+An operator in `include_operators` stays enabled even if `exclude_operators` also lists it. No operator is excluded by default, so `include_operators` has no effect on its own:
 
 ```toml [foundry.toml]
 [mutation]
-include_operators = ["assembly"]
+exclude_operators = ["assembly", "elim-delegate"]
+include_operators = ["assembly"] # Only `elim-delegate` is disabled
 ```
 
 ### Reports
@@ -166,6 +168,6 @@ The JSON output has this shape:
 
 ### Limitations
 
-Mutation testing cannot be combined with `--list`, `--debug`, `--flamegraph`, `--flamechart`, `--junit`, `--dump`, `--showmap`, or `--showmap-out`.
+Mutation testing cannot be combined with `--list`, `--debug`, `--flamegraph`, `--flamechart`, `--evm-profile`, `--junit`, `--json-file`, `--showmap-out`, `--replay-symbolic-artifact`, or `--brutalize`.
 
 Mutation testing also rejects projects with `ffi = true`, write-capable file-system permissions that can reach symlinked dependency directories, or inline per-test network overrides.
